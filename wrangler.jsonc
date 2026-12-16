@@ -1,18 +1,41 @@
 {
-  // Principal informations
-  "name": "worker_name",
+  // LumaQuiz — quiz en direct style Kahoot. Worker par compte : les joueurs
+  // rejoignent via le code 6 chiffres résolu par l'annuaire main-website.
+  "name": "lumaquiz-client-worker",
   "main": "src/index.ts",
   "compatibility_date": "2026-07-19",
   "workers_dev": true,
   "compatibility_flags": ["nodejs_compat"],
 
-  // Static site
   "assets": {
     "directory": "./src/frontend",
     "binding": "ASSETS"
   },
 
-  // Observability
+  // Quiz créés et cachés par main-client-worker (code → questions).
+  "services": [
+    {
+      "binding": "MAIN_CLIENT",
+      "service": "main-client-worker"
+    }
+  ],
+
+  // Une salle de jeu par code à 6 chiffres.
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "QUIZ_ROOM",
+        "class_name": "QuizRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["QuizRoom"]
+    }
+  ],
+
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,

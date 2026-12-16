@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>LumaQuiz — Rejoins la partie</title>
+<style>
+  :root { --bg:#0b1020; --card:#141b34; --accent:#8cecff; --accent2:#b79bff; --ok:#43e08a; --bad:#ff5d73; --text:#eef4ff; --muted:#8b96b8; }
+  * { box-sizing:border-box; margin:0; }
+  body { font-family:"Manrope",system-ui,-apple-system,sans-serif; background:radial-gradient(1200px 800px at 20% -10%, #1b2a5e 0%, var(--bg) 55%); color:var(--text); min-height:100vh; display:flex; flex-direction:column; align-items:center; padding:24px 16px calc(24px + env(safe-area-inset-bottom)); }
+  .brand { font-weight:800; letter-spacing:.5px; font-size:1.4rem; margin-bottom:18px; }
+  .brand span { color:var(--accent); }
+  .card { width:100%; max-width:460px; background:rgba(20,27,52,.85); border:1px solid rgba(140,236,255,.14); border-radius:22px; padding:26px 22px; backdrop-filter:blur(14px); box-shadow:0 20px 60px rgba(0,0,0,.35); }
+  h1 { font-size:1.25rem; margin-bottom:6px; }
+  .sub { color:var(--muted); font-size:.9rem; margin-bottom:18px; }
+  label { display:block; font-size:.8rem; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; margin:14px 0 6px; }
+  input { width:100%; padding:13px 15px; border-radius:14px; border:1px solid rgba(255,255,255,.12); background:rgba(255,255,255,.05); color:var(--text); font-size:1rem; outline:none; }
+  input:focus { border-color:var(--accent); box-shadow:0 0 0 3px rgba(140,236,255,.15); }
+  button { width:100%; margin-top:20px; padding:14px; border:0; border-radius:14px; font-size:1rem; font-weight:800; color:#06121f; background:linear-gradient(135deg,var(--accent),var(--accent2)); cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  .err { color:var(--bad); font-size:.85rem; margin-top:12px; min-height:1.2em; }
+  .ok { color:var(--ok); }
+  /* Lobby */
+  .code-big { text-align:center; font-size:3rem; font-weight:900; letter-spacing:.35em; color:var(--accent); margin:6px 0 2px; }
+  .lobby-list { margin-top:14px; max-height:220px; overflow:auto; }
+  .lobby-row { display:flex; align-items:center; gap:10px; padding:9px 12px; border-radius:12px; background:rgba(255,255,255,.04); margin-bottom:6px; font-weight:600; }
+  .lobby-row .dot { width:10px; height:10px; border-radius:50%; background:var(--ok); }
+  .waiting { text-align:center; color:var(--muted); margin-top:14px; font-size:.9rem; }
+  /* Question */
+  .q-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; font-size:.85rem; color:var(--muted); }
+  .timerbar { height:8px; border-radius:99px; background:rgba(255,255,255,.08); overflow:hidden; margin-bottom:16px; }
+  .timerbar i { display:block; height:100%; background:linear-gradient(90deg,var(--accent),var(--accent2)); transition:width .2s linear; }
+  .q-prompt { font-size:1.15rem; font-weight:700; line-height:1.35; margin-bottom:18px; white-space:pre-wrap; }
+  .opt { display:flex; align-items:center; gap:12px; width:100%; text-align:left; padding:14px 16px; margin-bottom:10px; border-radius:14px; border:2px solid rgba(255,255,255,.1); background:rgba(255,255,255,.04); color:var(--text); font-size:1rem; font-weight:600; cursor:pointer; }
+  .opt .k { width:30px; height:30px; border-radius:9px; display:grid; place-items:center; background:rgba(140,236,255,.14); color:var(--accent); font-weight:800; flex:0 0 auto; }
+  .opt.sel { border-color:var(--accent); background:rgba(140,236,255,.12); }
+  .opt.correct { border-color:var(--ok); background:rgba(67,224,138,.14); }
+  .opt.wrong { border-color:var(--bad); background:rgba(255,93,115,.12); }
+  .tf-row { display:flex; gap:10px; }
+  .tf { flex:1; padding:18px 0; font-size:1.05rem; }
+  textarea { width:100%; min-height:110px; padding:13px 15px; border-radius:14px; border:1px solid rgba(255,255,255,.12); background:rgba(255,255,255,.05); color:var(--text); font-size:1rem; font-family:inherit; resize:vertical; outline:none; }
+  .count { text-align:center; color:var(--muted); font-size:.85rem; margin-top:10px; }
+  /* Review / podium */
+  .grade { text-align:center; padding:18px 0 6px; }
+  .grade .score { font-size:2.4rem; font-weight:900; }
+  .grade .lbl { color:var(--muted); font-size:.85rem; text-transform:uppercase; letter-spacing:.08em; }
+  .feedback { color:var(--muted); font-size:.9rem; margin-top:8px; text-align:center; }
+  table.board { width:100%; border-collapse:collapse; margin-top:12px; font-size:.9rem; }
+  table.board td, table.board th { padding:8px 10px; text-align:left; }
+  table.board th { color:var(--muted); font-size:.72rem; text-transform:uppercase; letter-spacing:.06em; }
+  table.board tr.me td { color:var(--accent); font-weight:800; }
+  .podium { display:flex; align-items:flex-end; justify-content:center; gap:14px; margin:18px 0; }
+  .podium .p { text-align:center; flex:1; }
+  .podium .medal { font-size:2rem; }
+  .podium .pname { font-weight:800; margin-top:4px; font-size:.95rem; }
+  .podium .pscore { color:var(--muted); font-size:.8rem; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<div class="brand">Luma<span>Quiz</span></div>
+
+<!-- Écran d'accueil / join -->
+<div class="card" id="joinScreen">
+  <h1>Rejoins la partie</h1>
+  <p class="sub">Entre ton pseudo et le code à 6 chiffres affiché par l'hôte.</p>
+  <label for="pseudo">Pseudo</label>
+  <input id="pseudo" maxlength="20" placeholder="ex. Léa" autocomplete="off">
+  <label for="code">Code de la partie</label>
+  <input id="code" inputmode="numeric" maxlength="6" placeholder="123456" autocomplete="off">
+  <button id="joinBtn">Rejoindre</button>
+  <div class="err" id="joinErr"></div>
+</div>
+
+<!-- Lobby -->
+<div class="card hidden" id="lobbyScreen">
+  <h1>En attente du quiz…</h1>
+  <p class="sub">Partage le code avec tes amis — la partie commence quand l'hôte lance.</p>
+  <div class="code-big" id="lobbyCode">······</div>
+  <div class="lobby-list" id="lobbyList"></div>
+  <div class="waiting" id="lobbyWait">En attente du lancement…</div>
+</div>
+
+<!-- Question -->
+<div class="card hidden" id="gameScreen">
+  <div class="q-head"><span id="qCounter"></span><span id="qScore"></span></div>
+  <div class="timerbar"><i id="timerFill" style="width:100%"></i></div>
+  <div class="q-prompt" id="qPrompt"></div>
+  <div id="qBody"></div>
+  <div class="count" id="qCount"></div>
+</div>
+
+<!-- Review -->
+<div class="card hidden" id="reviewScreen">
+  <div class="grade">
+    <div class="score" id="rScore">–</div>
+    <div class="lbl" id="rLabel">En attente</div>
+  </div>
+  <div class="feedback" id="rFeedback"></div>
+  <table class="board" id="rBoard"></table>
+</div>
+
+<!-- Podium -->
+<div class="card hidden" id="podiumScreen">
+  <h1 style="text-align:center">Podium</h1>
+  <div class="podium" id="podium"></div>
+  <table class="board" id="finalBoard"></table>
+</div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+  let ws = null, playerToken = null, playerId = null, me = null;
+  let currentQ = null, timerInt = null, timeLeftMs = 0, qStartTs = 0;
+
+  if (params.get("code")) $("code").value = params.get("code");
+  if (params.get("pseudo")) $("pseudo").value = params.get("pseudo");
+
+  const show = (id) => ["joinScreen","lobbyScreen","gameScreen","reviewScreen","podiumScreen"].forEach((s) => $(s).classList.toggle("hidden", s !== id));
+
+  function wsUrl() {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    return `${proto}://${location.host}/api/games/ws?code=${encodeURIComponent($("code").value.trim())}&token=${encodeURIComponent(playerToken)}&role=player`;
+  }
+  function connect() {
+    ws = new WebSocket(wsUrl());
+    ws.onmessage = (e) => { try { onMsg(JSON.parse(e.data)); } catch {} };
+    ws.onclose = () => { setTimeout(() => { if (playerToken) connect(); }, 1500); };
+  }
+
+  $("joinBtn").onclick = async () => {
+    const pseudo = $("pseudo").value.trim(), code = $("code").value.trim();
+    $("joinErr").textContent = "";
+    if (!pseudo || !/^\d{6}$/.test(code)) { $("joinErr").textContent = "Pseudo et code à 6 chiffres requis."; return; }
+    $("joinBtn").disabled = true; $("joinBtn").textContent = "Connexion…";
+    try {
+      const res = await fetch("/api/games/join", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, pseudo }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        const msgs = { pseudo_invalid:"Pseudo invalide (1-20 caractères).", pseudo_taken:"Ce pseudo est déjà pris.", game_started:"La partie a déjà commencé.", room_full:"Salle pleine (50 joueurs max).", code_invalid:"Code invalide." };
+        $("joinErr").textContent = msgs[data.error] || data.error || "Rejoindre impossible.";
+        $("joinBtn").disabled = false; $("joinBtn").textContent = "Rejoindre";
+        return;
+      }
+      playerId = data.player_id; playerToken = data.player_token;
+      me = { pseudo };
+      connect();
+    } catch (e) {
+      $("joinErr").textContent = "Serveur injoignable.";
+      $("joinBtn").disabled = false; $("joinBtn").textContent = "Rejoindre";
+    }
+  };
+
+  function onMsg(m) {
+    if (m.t === "lobby") renderLobby(m);
+    else if (m.t === "state") renderSnapshot(m);
+    else if (m.t === "question_start") renderQuestion(m.question);
+    else if (m.t === "review") { /* snapshot suit */ }
+    else if (m.t === "podium") renderPodium(m);
+    else if (m.t === "finished") { /* podium déjà affiché */ }
+    else if (m.t === "error") { $("joinErr").textContent = m.error; }
+  }
+
+  function renderLobby(m) {
+    show("lobbyScreen");
+    $("lobbyCode").textContent = m.code || $("code").value;
+    $("lobbyList").innerHTML = (m.players || []).map((p) =>
+      `<div class="lobby-row"><span class="dot"></span>${esc(p.pseudo)}</div>`).join("") ||
+      `<div class="waiting">Sois le premier à rejoindre !</div>`;
+  }
+
+  function renderSnapshot(s) {
+    if (s.phase === "lobby") renderLobby({ code: s.code, players: s.players });
+    else if (s.phase === "question" && s.question) renderQuestion(s.question);
+    else if (s.phase === "review") renderReview(s);
+    else if (s.phase === "podium" || s.phase === "finished") renderPodium({ podium: s.podium, leaderboard: s.leaderboard });
+  }
+
+  function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c])); }
+
+  // ---------- Question ----------
+  let answered = false;
+  function renderQuestion(q) {
+    currentQ = q; answered = false;
+    show("gameScreen");
+    $("qCounter").textContent = `Question ${q.index + 1}/${q.total}`;
+    $("qScore").textContent = "";
+    $("qPrompt").textContent = q.prompt;
+    const body = $("qBody"); body.innerHTML = "";
+    timeLeftMs = (q.time_left || q.time || 20) * 1000;
+    qStartTs = Date.now();
+    startTimer(q.time_left ?? q.time ?? 20);
+
+    if (q.type === "choice" || q.type === "multi") {
+      (q.options || []).forEach((opt, i) => {
+        const b = document.createElement("button");
+        b.className = "opt";
+        b.innerHTML = `<span class="k">${String.fromCharCode(65 + i)}</span><span>${esc(opt)}</span>`;
+        b.onclick = () => {
+          if (answered) return;
+          if (q.type === "choice") { answered = true; document.querySelectorAll(".opt").forEach((x) => x.classList.remove("sel")); b.classList.add("sel"); sendAnswer(i); }
+          else { b.classList.toggle("sel"); }
+        };
+        body.appendChild(b);
+      });
+      if (q.type === "multi") {
+        const go = document.createElement("button");
+        go.textContent = "Valider ma sélection";
+        go.onclick = () => {
+          if (answered) return;
+          const sel = [...body.querySelectorAll(".opt.sel")].map((x) => [...body.children].indexOf(x));
+          if (!sel.length) return;
+          answered = true; sendAnswer(sel);
+        };
+        body.appendChild(go);
+      }
+    } else if (q.type === "truefalse") {
+      const row = document.createElement("div"); row.className = "tf-row";
+      [["Vrai", true], ["Faux", false]].forEach(([label, val]) => {
+        const b = document.createElement("button");
+        b.className = "opt tf"; b.innerHTML = `<span>${label}</span>`;
+        b.onclick = () => { if (answered) return; answered = true; document.querySelectorAll(".tf").forEach((x) => x.classList.remove("sel")); b.classList.add("sel"); sendAnswer(val); };
+        row.appendChild(b);
+      });
+      body.appendChild(row);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.id = "writtenAnswer"; ta.placeholder = "Ta réponse…";
+      body.appendChild(ta);
+      const go = document.createElement("button");
+      go.textContent = "Envoyer";
+      go.onclick = () => {
+        if (answered) return;
+        const v = ta.value.trim(); if (!v) return;
+        answered = true; sendAnswer(v);
+      };
+      body.appendChild(go);
+    }
+  }
+
+  function sendAnswer(a) {
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: "answer", answer: a }));
+    $("qCount").textContent = "Réponse envoyée ✓";
+  }
+
+  function startTimer(seconds) {
+    clearInterval(timerInt);
+    const total = seconds * 1000;
+    const tick = () => {
+      const left = Math.max(0, total - (Date.now() - qStartTs));
+      $("timerFill").style.width = (left / total * 100) + "%";
+      if (left <= 0) clearInterval(timerInt);
+    };
+    timerInt = setInterval(tick, 100); tick();
+  }
+
+  // ---------- Review / podium ----------
+  function boardRows(board, meId) {
+    return (board || []).map((p, i) =>
+      `<tr class="${p.id === meId ? "me" : ""}"><td>${i + 1}</td><td>${esc(p.pseudo)}</td><td>${p.score}</td></tr>`).join("");
+  }
+  function renderReview(s) {
+    show("reviewScreen");
+    const g = s.my_grade;
+    if (g) {
+      $("rScore").textContent = g.correct ? "✓" : "✗";
+      $("rScore").style.color = g.correct ? "var(--ok)" : "var(--bad)";
+      $("rLabel").textContent = g.correct ? "Correct" : "À revoir";
+      $("rFeedback").textContent = g.feedback || "";
+    } else {
+      $("rScore").textContent = "–"; $("rScore").style.color = "";
+      $("rLabel").textContent = "Pas de réponse";
+      $("rFeedback").textContent = "";
+    }
+    $("rBoard").innerHTML = `<tr><th>#</th><th>Joueur</th><th>Score</th></tr>` + boardRows(s.leaderboard, playerId);
+  }
+  function renderPodium(m) {
+    show("podiumScreen");
+    const medals = ["🥇","🥈","🥉"];
+    $("podium").innerHTML = (m.podium || []).map((p) =>
+      `<div class="p"><div class="medal">${medals[p.rank - 1] || "•"}</div><div class="pname">${esc(p.pseudo)}</div><div class="pscore">${p.score} pts</div></div>`).join("");
+    $("finalBoard").innerHTML = `<tr><th>#</th><th>Joueur</th><th>Score</th></tr>` + boardRows(m.leaderboard, playerId);
+  }
+})();
+</script>
+</body>
+</html>
