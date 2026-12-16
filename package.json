@@ -1,0 +1,20 @@
+{
+  "name": "repository-template",
+  "version": "1.0.0",
+  "description": "Cloudflare Workers repository template",
+  "packageManager": "npm@11.16.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "src/index.ts",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "echo \"Tests not configured yet\" && exit 0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261210.1",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.171.0"
+  }
+}
