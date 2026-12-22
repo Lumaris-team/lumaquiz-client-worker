@@ -10,10 +10,14 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "echo \"Tests not configured yet\" && exit 0"
+    "test": "node --test test/*.test.mjs",
+    "test:game": "node --test test/guest.e2e.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261210.1",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261201.0-beta",
+    "playwright": "1.66.0",
     "typescript": "^7.0.2",
     "wrangler": "^4.171.0"
   }

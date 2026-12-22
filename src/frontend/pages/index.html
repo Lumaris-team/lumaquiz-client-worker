@@ -107,27 +107,29 @@
   <table class="board" id="finalBoard"></table>
 </div>
 
+<script src="/pages/connection.js"></script>
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
   const params = new URLSearchParams(location.search);
-  let ws = null, playerToken = null, playerId = null, me = null;
-  let currentQ = null, timerInt = null, timeLeftMs = 0, qStartTs = 0;
+  const handoff = new URLSearchParams(location.hash.slice(1));
+  let playerId = null;
+  let currentQ = null, timerInt = null, qStartTs = 0;
 
   if (params.get("code")) $("code").value = params.get("code");
-  if (params.get("pseudo")) $("pseudo").value = params.get("pseudo");
+  $("pseudo").value = handoff.get("pseudo") || params.get("pseudo") || "";
 
   const show = (id) => ["joinScreen","lobbyScreen","gameScreen","reviewScreen","podiumScreen"].forEach((s) => $(s).classList.toggle("hidden", s !== id));
 
-  function wsUrl() {
-    const proto = location.protocol === "https:" ? "wss" : "ws";
-    return `${proto}://${location.host}/api/games/ws?code=${encodeURIComponent($("code").value.trim())}&token=${encodeURIComponent(playerToken)}&role=player`;
-  }
-  function connect() {
-    ws = new WebSocket(wsUrl());
-    ws.onmessage = (e) => { try { onMsg(JSON.parse(e.data)); } catch {} };
-    ws.onclose = () => { setTimeout(() => { if (playerToken) connect(); }, 1500); };
-  }
+  const room = roomConnection("player", onMsg, reason => {
+    clearInterval(timerInt);
+    show("joinScreen");
+    $("joinErr").textContent = reason === 4000 ? "L’hôte vous a retiré de la partie."
+      : reason === 1006 ? "Connexion interrompue. Rechargez la page pour reprendre la partie."
+      : "Votre place a expiré. Vérifiez le code avec l’hôte.";
+    $("joinBtn").disabled = false;
+    $("joinBtn").textContent = "Rejoindre";
+  });
 
   $("joinBtn").onclick = async () => {
     const pseudo = $("pseudo").value.trim(), code = $("code").value.trim();
@@ -141,19 +143,32 @@
       });
       const data = await res.json();
       if (!res.ok || data.error) {
-        const msgs = { pseudo_invalid:"Pseudo invalide (1-20 caractères).", pseudo_taken:"Ce pseudo est déjà pris.", game_started:"La partie a déjà commencé.", room_full:"Salle pleine (50 joueurs max).", code_invalid:"Code invalide." };
+        const msgs = { quiz_not_found:"Partie introuvable ou expirée.", unavailable:"La partie est momentanément indisponible.", pseudo_invalid:"Pseudo invalide (1-20 caractères).", pseudo_taken:"Ce pseudo est déjà pris.", game_started:"La partie a déjà commencé.", room_full:"Salle pleine (50 joueurs max).", code_invalid:"Code invalide." };
         $("joinErr").textContent = msgs[data.error] || data.error || "Rejoindre impossible.";
         $("joinBtn").disabled = false; $("joinBtn").textContent = "Rejoindre";
         return;
       }
-      playerId = data.player_id; playerToken = data.player_token;
-      me = { pseudo };
-      connect();
+      playerId = data.player_id;
+      history.replaceState(null, "", location.pathname + "?code=" + code);
+      room.connect({ code, pseudo, id: playerId, token: data.player_token });
     } catch (e) {
       $("joinErr").textContent = "Serveur injoignable.";
       $("joinBtn").disabled = false; $("joinBtn").textContent = "Rejoindre";
     }
   };
+
+  for (const id of ["pseudo", "code"]) {
+    $(id).addEventListener("keydown", event => { if (event.key === "Enter") $("joinBtn").click(); });
+  }
+  const autoJoin = handoff.get("join") === "1" && $("pseudo").value && $("code").value;
+  if (autoJoin) history.replaceState(null, "", location.pathname + location.search);
+  const resumed = room.restore($("code").value, entry => {
+    $("pseudo").value = entry.pseudo;
+    playerId = entry.id;
+    $("joinBtn").disabled = true;
+    $("joinBtn").textContent = "Reconnexion…";
+  });
+  if (!resumed && autoJoin) $("joinBtn").click();
 
   function onMsg(m) {
     if (m.t === "lobby") renderLobby(m);
@@ -175,7 +190,11 @@
 
   function renderSnapshot(s) {
     if (s.phase === "lobby") renderLobby({ code: s.code, players: s.players });
-    else if (s.phase === "question" && s.question) renderQuestion(s.question);
+    else if (s.phase === "question" && s.question) {
+      renderQuestion(s.question);
+      answered = !!s.answered;
+      if (answered) $("qCount").textContent = "Réponse envoyée ✓";
+    }
     else if (s.phase === "review") renderReview(s);
     else if (s.phase === "podium" || s.phase === "finished") renderPodium({ podium: s.podium, leaderboard: s.leaderboard });
   }
@@ -186,12 +205,12 @@
   let answered = false;
   function renderQuestion(q) {
     currentQ = q; answered = false;
+    $("qCount").textContent = "";
     show("gameScreen");
     $("qCounter").textContent = `Question ${q.index + 1}/${q.total}`;
     $("qScore").textContent = "";
     $("qPrompt").textContent = q.prompt;
     const body = $("qBody"); body.innerHTML = "";
-    timeLeftMs = (q.time_left || q.time || 20) * 1000;
     qStartTs = Date.now();
     startTimer(q.time_left ?? q.time ?? 20);
 
@@ -229,7 +248,7 @@
       body.appendChild(row);
     } else {
       const ta = document.createElement("textarea");
-      ta.id = "writtenAnswer"; ta.placeholder = "Ta réponse…";
+      ta.id = "writtenAnswer"; ta.maxLength = 4000; ta.placeholder = "Ta réponse…";
       body.appendChild(ta);
       const go = document.createElement("button");
       go.textContent = "Envoyer";
@@ -243,7 +262,11 @@
   }
 
   function sendAnswer(a) {
-    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: "answer", answer: a }));
+    if (!room.send({ t: "answer", answer: a, index: currentQ.index })) {
+      answered = false;
+      $("qCount").textContent = "Reconnexion en cours… Réessayez.";
+      return;
+    }
     $("qCount").textContent = "Réponse envoyée ✓";
   }
 
@@ -252,7 +275,7 @@
     const total = seconds * 1000;
     const tick = () => {
       const left = Math.max(0, total - (Date.now() - qStartTs));
-      $("timerFill").style.width = (left / total * 100) + "%";
+      $("timerFill").style.width = (total ? left / total * 100 : 0) + "%";
       if (left <= 0) clearInterval(timerInt);
     };
     timerInt = setInterval(tick, 100); tick();

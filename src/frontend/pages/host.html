@@ -58,7 +58,7 @@
   <p class="sub">Colle le code et la clé de partie affichés à la création du quiz.</p>
   <div class="row">
     <input id="hCode" inputmode="numeric" maxlength="6" placeholder="Code 123456">
-    <input id="hKey" placeholder="Clé de partie" style="flex:2">
+    <input id="hKey" type="password" autocomplete="off" placeholder="Clé de partie" style="flex:2">
   </div>
   <button id="hostBtn" style="width:100%;margin-top:14px">Ouvrir</button>
   <div class="err" id="hostErr"></div>
@@ -103,11 +103,12 @@
   <table class="board" id="finalBoard"></table>
 </div>
 
+<script src="/pages/connection.js"></script>
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
   const params = new URLSearchParams(location.search);
-  let ws = null, hostToken = null, code = params.get("code") || "", fetchKey = params.get("key") || "";
+  let code = params.get("code") || "", fetchKey = new URLSearchParams(location.hash.slice(1)).get("key") || params.get("key") || "";
   let timerInt = null;
 
   if (code) $("hCode").value = code;
@@ -132,21 +133,26 @@
         $("hostBtn").disabled = false; $("hostBtn").textContent = "Ouvrir";
         return;
       }
-      hostToken = data.host_token;
+      $("hKey").value = "";
+      fetchKey = "";
+      history.replaceState(null, "", location.pathname + "?code=" + code);
       $("quizTitle").textContent = data.title || "Quiz";
-      connect();
+      room.connect({code, token: data.host_token, title: data.title});
     } catch {
       $("hostErr").textContent = "Serveur injoignable.";
       $("hostBtn").disabled = false; $("hostBtn").textContent = "Ouvrir";
     }
   };
 
-  function connect() {
-    const proto = location.protocol === "https:" ? "wss" : "ws";
-    ws = new WebSocket(`${proto}://${location.host}/api/games/ws?code=${encodeURIComponent(code)}&token=${encodeURIComponent(hostToken)}&role=host`);
-    ws.onmessage = (e) => { try { onMsg(JSON.parse(e.data)); } catch {} };
-    ws.onclose = () => setTimeout(connect, 1500);
-  }
+  const room = roomConnection("host", onMsg, reason => {
+    clearInterval(timerInt);
+    show("authScreen");
+    $("hostBtn").disabled = false;
+    $("hostBtn").textContent = "Ouvrir";
+    $("hostErr").textContent = reason === 4002 ? "La salle a été ouverte dans un autre onglet."
+      : reason === 1006 ? "Connexion interrompue. Rechargez la page pour réessayer."
+      : "La session a expiré. Rouvrez la salle depuis Lumaris.";
+  });
 
   function onMsg(m) {
     if (m.t === "state") renderSnapshot(m);
@@ -206,11 +212,11 @@
       d.className = "opt"; d.innerHTML = `<span>✍️ Réponse rédigée — corrigée par IA</span>`;
       body.appendChild(d);
     }
-    const total = (q.time_left || q.time || 20) * 1000, t0 = Date.now();
+    const total = (q.time_left ?? q.time ?? 20) * 1000, t0 = Date.now();
     clearInterval(timerInt);
     timerInt = setInterval(() => {
       const left = Math.max(0, total - (Date.now() - t0));
-      $("timerFill").style.width = (left / total * 100) + "%";
+      $("timerFill").style.width = (total ? left / total * 100 : 0) + "%";
       if (left <= 0) clearInterval(timerInt);
     }, 100);
   }
@@ -237,7 +243,18 @@
     $("finalBoard").innerHTML = `<tr><th>#</th><th>Joueur</th><th>Score</th><th>Record</th></tr>` + boardRows(m.leaderboard);
   }
 
-  function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+  if (code && fetchKey) {
+    history.replaceState(null, "", location.pathname + "?code=" + encodeURIComponent(code));
+    $("hostBtn").click();
+  } else if (code) {
+    room.restore(code, entry => {
+      $("quizTitle").textContent = entry.title || "Quiz";
+      $("hostBtn").disabled = true;
+      $("hostBtn").textContent = "Reconnexion…";
+    });
+  }
+
+  function send(o) { room.send(o); }
 })();
 </script>
 </body>

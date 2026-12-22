@@ -16,15 +16,25 @@ const corsHeaders = {
   "Content-Type": "application/json",
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization",
+  "Cache-Control": "no-store",
 };
 
 const json = (body: any, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: corsHeaders });
 
+// Use the Durable Object fetch interface for both HTTP and WebSocket
+// requests. QuizRoom is a handler, not a Workers RPC entrypoint.
 function room(env: any, code: string) {
-  const id = env.QUIZ_ROOM.idFromName(code);
-  return env.QUIZ_ROOM.get(id);
+  return env.QUIZ_ROOM.get(env.QUIZ_ROOM.idFromName(code));
+}
+async function callRoom(env: any, code: string, operation: string, args: object) {
+  const response = await room(env, code).fetch("https://room.internal/" + operation, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...args, code }),
+  });
+  return await response.json();
 }
 
 function validCode(raw: any): string | null {
@@ -39,43 +49,51 @@ async function handleApi(request: Request, env: any, url: URL): Promise<Response
     const body: any = await request.json().catch(() => ({}));
     const code = validCode(body?.code);
     if (!code) return json({ error: "code_invalid" }, 400);
-    const res = await room(env, code).joinPlayer(String(body?.pseudo || ""), code);
-    return json(res, res?.error ? (res.error === "game_started" ? 409 : 400) : 200);
+    const res = await callRoom(env, code, "join", { pseudo: body?.pseudo });
+    const status = { game_started: 409, quiz_not_found: 404, unavailable: 503 }[res?.error];
+    return json(res, res?.error ? status || 400 : 200);
   }
 
   if (path === "/api/games/host" && request.method === "POST") {
     const body: any = await request.json().catch(() => ({}));
     const code = validCode(body?.code);
     if (!code) return json({ error: "code_invalid" }, 400);
-    const res = await room(env, code).hostJoin(String(body?.fetch_key || ""), code);
+    const res = await callRoom(env, code, "host", { key: body?.fetch_key });
     return json(res, res?.error ? 403 : 200);
   }
 
   const stateMatch = path.match(/^\/api\/games\/state$/);
   if (stateMatch && request.method === "GET") {
     const code = validCode(url.searchParams.get("code"));
-    const token = String(url.searchParams.get("token") || "");
-    const role = url.searchParams.get("role") === "host" ? "host" : "player";
+    const token = request.headers.get("Authorization")?.match(/^Bearer (.+)$/i)?.[1] || url.searchParams.get("token") || "";
+    const role = url.searchParams.get("role") || "player";
     if (!code || !token) return json({ error: "bad_request" }, 400);
-    const res = await room(env, code).httpState(token, role);
+    const res = await callRoom(env, code, "state", { token, role });
     return json(res, res?.error ? 401 : 200);
   }
 
   const wsMatch = path.match(/^\/api\/games\/ws$/);
   if (wsMatch && request.method === "GET") {
     const code = validCode(url.searchParams.get("code"));
-    const token = String(url.searchParams.get("token") || "");
-    const role = url.searchParams.get("role") === "host" ? "host" : "player";
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return json({error: "upgrade_required"}, 426);
+    // Keep room tickets out of new WebSocket URLs. Old clients may reconnect
+    // to existing games with the previous query parameter until expiry.
+    const protocols = (request.headers.get("Sec-WebSocket-Protocol") || "").split(",").map(s => s.trim());
+    const token = protocols.find(s => s.startsWith("ticket."))?.slice(7) || url.searchParams.get("token") || "";
+    const role = url.searchParams.get("role") || "player";
     if (!code || !token) return new Response("bad request", { status: 400 });
     // Le WS est terminé par la Durable Object (fetch /ws interne).
     // On reconstruit la Request avec les headers d'origine (Upgrade…).
     const stub = room(env, code);
     const wsUrl = new URL(`https://room.internal/ws`);
-    wsUrl.searchParams.set("token", token);
+    const headers = new Headers(request.headers);
+    headers.set("Authorization", "Bearer " + token);
+    if (protocols.includes("lumaris")) headers.set("Sec-WebSocket-Protocol", "lumaris");
+    else headers.delete("Sec-WebSocket-Protocol");
     wsUrl.searchParams.set("role", role);
     return stub.fetch(new Request(wsUrl.toString(), {
       method: "GET",
-      headers: request.headers,
+      headers,
     }));
   }
 
@@ -102,12 +120,12 @@ export default {
     // Pages : / et /host servent les HTML dédiés, le reste passe aux assets.
     if (url.pathname === "/" || url.pathname === "/index.html") {
       const assetUrl = new URL(request.url);
-      assetUrl.pathname = "/pages/index.html";
+      assetUrl.pathname = "/pages/";
       return env.ASSETS.fetch(new Request(assetUrl, request));
     }
     if (url.pathname === "/host" || url.pathname === "/host.html") {
       const assetUrl = new URL(request.url);
-      assetUrl.pathname = "/pages/host.html";
+      assetUrl.pathname = "/pages/host";
       return env.ASSETS.fetch(new Request(assetUrl, request));
     }
     return env.ASSETS.fetch(request);
