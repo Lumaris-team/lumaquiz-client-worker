@@ -3,8 +3,8 @@
 //   API :
 //     POST /api/games/join        {code, pseudo}            → {player_id, player_token}
 //     POST /api/games/host        {code, fetch_key}         → {host_token, title, questions_count}
-//     GET  /api/games/state       ?code&token&role          → snapshot (reconnexion)
-//     GET  /api/games/ws          ?code&token&role          → WebSocket (hibernation API)
+//     GET  /api/games/state       ?code&role          → snapshot (reconnexion)
+//     GET  /api/games/ws          ?code&role          → WebSocket (hibernation API)
 // Toutes les routes /api/* sont sans état côté worker : la Durable Object
 // « QuizRoom » (une par code) détient lobby, questions, scores et podium.
 
@@ -14,7 +14,8 @@ export { QuizRoom };
 
 const corsHeaders = {
   "Content-Type": "application/json",
-  "Access-Control-Allow-Origin": "*",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization",
   "Cache-Control": "no-store",
@@ -65,7 +66,7 @@ async function handleApi(request: Request, env: any, url: URL): Promise<Response
   const stateMatch = path.match(/^\/api\/games\/state$/);
   if (stateMatch && request.method === "GET") {
     const code = validCode(url.searchParams.get("code"));
-    const token = request.headers.get("Authorization")?.match(/^Bearer (.+)$/i)?.[1] || url.searchParams.get("token") || "";
+    const token = request.headers.get("Authorization")?.match(/^Bearer (.+)$/i)?.[1] || "";
     const role = url.searchParams.get("role") || "player";
     if (!code || !token) return json({ error: "bad_request" }, 400);
     const res = await callRoom(env, code, "state", { token, role });
@@ -79,7 +80,7 @@ async function handleApi(request: Request, env: any, url: URL): Promise<Response
     // Keep room tickets out of new WebSocket URLs. Old clients may reconnect
     // to existing games with the previous query parameter until expiry.
     const protocols = (request.headers.get("Sec-WebSocket-Protocol") || "").split(",").map(s => s.trim());
-    const token = protocols.find(s => s.startsWith("ticket."))?.slice(7) || url.searchParams.get("token") || "";
+    const token = protocols.find(s => s.startsWith("ticket."))?.slice(7) || "";
     const role = url.searchParams.get("role") || "player";
     if (!code || !token) return new Response("bad request", { status: 400 });
     // Le WS est terminé par la Durable Object (fetch /ws interne).
@@ -100,10 +101,17 @@ async function handleApi(request: Request, env: any, url: URL): Promise<Response
   return json({ error: "not_found" }, 404);
 }
 
-export default {
+const worker = {
   async fetch(request: Request, env: any): Promise<Response> {
     const url = new URL(request.url);
 
+    const origin = request.headers.get("Origin");
+    const local = ["127.0.0.1","localhost","[::1]"].includes(url.hostname);
+    if (url.protocol !== "https:" && !local) return new Response(null,{status:403});
+    if (url.pathname.startsWith("/api/") && ((origin && origin !== url.origin) || url.searchParams.has("token"))) {
+      return json({error:"forbidden"},403);
+    }
+    if (Number(request.headers.get("Content-Length")) > 8192) return json({error:"too_large"},413);
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: corsHeaders });
     }
@@ -112,7 +120,7 @@ export default {
       try {
         return await handleApi(request, env, url);
       } catch (e: any) {
-        console.error("LumaQuiz API error:", e?.stack || e);
+        console.error("LumaQuiz API error");
         return json({ error: e?.message || "internal_error" }, 500);
       }
     }
@@ -130,4 +138,20 @@ export default {
     }
     return env.ASSETS.fetch(request);
   },
+};
+
+export default {
+  async fetch(request:Request,env:any) {
+    const response = await worker.fetch(request,env);
+    if (response.status === 101 || !response.headers.get("content-type")?.includes("text/html")) return response;
+    const headers = new Headers(response.headers);
+    headers.set("Cache-Control","no-store");
+    headers.set("X-Content-Type-Options","nosniff");
+    headers.set("Referrer-Policy","no-referrer");
+    headers.set("Strict-Transport-Security","max-age=31536000");
+    const url = new URL(request.url);
+    const socket = (url.protocol === "https:" ? "wss://" : "ws://")+url.host;
+    headers.set("Content-Security-Policy",`default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'; connect-src 'self' ${socket}; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://shared-assets.lumaris.fr.eu.org`);
+    return new Response(response.body,{status:response.status,headers});
+  }
 };
