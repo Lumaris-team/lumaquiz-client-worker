@@ -7,6 +7,8 @@
 //   - host  : fetch_key du quiz (secret par quiz, détenu par le créateur)
 //   - player: token aléatoire émis au join, scoped à cette room
 
+import { logWarn, errMsg } from "./log.js";
+
 export interface QuizQuestion {
   id: number;
   type: "choice" | "multi" | "truefalse" | "written";
@@ -279,7 +281,7 @@ export class QuizRoom {
           feedback: String(data.feedback || "").slice(0, 400),
         };
       }
-    } catch { /* notation IA indisponible → 0 à la clôture */ }
+    } catch (e) { logWarn("quiz.grade.failed", { question: q.id, error: errMsg(e) }); }
     await this.persist();
   }
 
@@ -452,7 +454,7 @@ export class QuizRoom {
     // Le quiz est chargé pour vérifier le fetch_key — main-client-worker
     // est la source de vérité (le code seul ne suffit pas).
     if (!fetchKey) return { error: "invalid_key" };
-    await this.fetchQuiz(fetchKey).catch(() => null);
+    await this.fetchQuiz(fetchKey).catch((e) => { logWarn("quiz.fetch.failed", { code: this.state.code, error: errMsg(e) }); return null; });
     if (!this.state.quiz || this.state.quiz.fetch_key !== fetchKey) {
       return { error: "invalid_key" };
     }

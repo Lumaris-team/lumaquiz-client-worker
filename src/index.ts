@@ -9,6 +9,7 @@
 // « QuizRoom » (une par code) détient lobby, questions, scores et podium.
 
 import { QuizRoom } from "./quiz-room.js";
+import { logInfo, logError, errMsg } from "./log.js";
 
 export { QuizRoom };
 
@@ -117,10 +118,13 @@ const worker = {
     }
 
     if (url.pathname.startsWith("/api/")) {
+      const t0 = Date.now();
       try {
-        return await handleApi(request, env, url);
+        const res = await handleApi(request, env, url);
+        logInfo("http.request", { method: request.method, path: url.pathname, status: res.status, ms: Date.now() - t0 });
+        return res;
       } catch (e: any) {
-        console.error("LumaQuiz API error");
+        logError("api.request.error", { path: url.pathname, error: errMsg(e), ms: Date.now() - t0 });
         return json({ error: e?.message || "internal_error" }, 500);
       }
     }
