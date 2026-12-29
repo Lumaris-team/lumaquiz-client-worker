@@ -13,6 +13,12 @@
 
   const show = (id) => ["authScreen","lobbyScreen","qScreen","reviewScreen","podiumScreen"].forEach((s) => $(s).classList.toggle("hidden", s !== id));
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+  function renderLumaComment(id, message) {
+    const box = $(id);
+    const value = typeof message === "string" ? message.trim() : "";
+    box.classList.toggle("hidden", !value);
+    box.querySelector(".luma-comment-text").textContent = value;
+  }
 
   $("hostBtn").onclick = async () => {
     code = $("hCode").value.trim(); fetchKey = $("hKey").value.trim();
@@ -64,7 +70,11 @@
 
   function renderLobby(m) {
     show("lobbyScreen");
-    $("lobbyCode").textContent = m.code || code;
+    const activeCode = m.code || code;
+    $("lobbyCode").textContent = activeCode;
+    const joinSelf = $("hostJoinLink");
+    joinSelf.href = `/?code=${encodeURIComponent(activeCode)}`;
+    joinSelf.classList.remove("hidden");
     const players = m.players || [];
     $("playerCount").textContent = players.length;
     $("playerList").innerHTML = players.map((p) =>
@@ -81,7 +91,7 @@
     if (s.phase === "lobby") renderLobby({ code: s.code, players: s.players });
     else if (s.phase === "question" && s.question) renderQuestion(s.question, s.players?.length || 0, s.answered_count);
     else if (s.phase === "review") renderReview(s);
-    else if (s.phase === "podium" || s.phase === "finished") renderPodium({ podium: s.podium, leaderboard: s.leaderboard });
+    else if (s.phase === "podium" || s.phase === "finished") renderPodium({ podium: s.podium, leaderboard: s.leaderboard, luma_comment: s.luma_comment });
   }
 
   function renderQuestion(q, totalPlayers, answeredCount) {
@@ -124,6 +134,7 @@
   }
   function renderReview(s) {
     show("reviewScreen");
+    renderLumaComment("reviewLuma", s.luma_comment);
     const players = s.players || [];
     const correct = players.filter((p) => p.last_correct === true).length;
     $("rBoard").innerHTML = `<tr><th>#</th><th>Joueur</th><th>Score</th><th>Série</th></tr>` +
@@ -134,6 +145,7 @@
 
   function renderPodium(m) {
     show("podiumScreen");
+    renderLumaComment("podiumLuma", m.luma_comment);
     const medals = ["🥇","🥈","🥉"];
     $("podium").innerHTML = (m.podium || []).map((p) =>
       `<div class="p"><div class="medal">${medals[p.rank - 1] || "•"}</div><div class="pname">${esc(p.pseudo)}</div><div class="pscore">${p.score} pts</div></div>`).join("");

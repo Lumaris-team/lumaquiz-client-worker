@@ -4,6 +4,7 @@
   const handoff = new URLSearchParams(location.hash.slice(1));
   let playerId = null;
   let currentQ = null, timerInt = null, qStartTs = 0;
+  const nativeFeedback = { quizCompleted: false, reviewedQuestions: new Set() };
 
   if (params.get("code")) $("code").value = params.get("code");
   $("pseudo").value = handoff.get("pseudo") || params.get("pseudo") || "";
@@ -85,10 +86,16 @@
       if (answered) $("qCount").textContent = "Réponse envoyée ✓";
     }
     else if (s.phase === "review") renderReview(s);
-    else if (s.phase === "podium" || s.phase === "finished") renderPodium({ podium: s.podium, leaderboard: s.leaderboard });
+    else if (s.phase === "podium" || s.phase === "finished") renderPodium({ podium: s.podium, leaderboard: s.leaderboard, luma_comment: s.luma_comment });
   }
 
   function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c])); }
+  function renderLumaComment(id, message) {
+    const box = $(id);
+    const value = typeof message === "string" ? message.trim() : "";
+    box.classList.toggle("hidden", !value);
+    box.querySelector(".luma-comment-text").textContent = value;
+  }
 
   // ---------- Question ----------
   let answered = false;
@@ -177,7 +184,12 @@
   }
   function renderReview(s) {
     show("reviewScreen");
+    renderLumaComment("reviewLuma", s.luma_comment);
     const g = s.my_grade;
+    if (typeof g?.correct === "boolean" && !nativeFeedback.reviewedQuestions.has(s.question_index)) {
+      nativeFeedback.reviewedQuestions.add(s.question_index);
+      window.webkit?.messageHandlers?.lumarisHaptics?.postMessage(g.correct ? "answerCorrect" : "answerIncorrect");
+    }
     if (g) {
       $("rScore").textContent = g.correct ? "✓" : "✗";
       $("rScore").style.color = g.correct ? "var(--ok)" : "var(--bad)";
@@ -192,6 +204,11 @@
   }
   function renderPodium(m) {
     show("podiumScreen");
+    renderLumaComment("podiumLuma", m.luma_comment);
+    if (!nativeFeedback.quizCompleted) {
+      nativeFeedback.quizCompleted = true;
+      window.webkit?.messageHandlers?.lumarisHaptics?.postMessage("quizCompleted");
+    }
     const medals = ["🥇","🥈","🥉"];
     $("podium").innerHTML = (m.podium || []).map((p) =>
       `<div class="p"><div class="medal">${medals[p.rank - 1] || "•"}</div><div class="pname">${esc(p.pseudo)}</div><div class="pscore">${p.score} pts</div></div>`).join("");

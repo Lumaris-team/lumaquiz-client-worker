@@ -47,11 +47,24 @@ interface RoomState {
   answers: Record<string, any>; // questionId -> playerId -> answer
   grades: Record<string, any>;  // questionId -> playerId -> {score, correct, feedback}
   leaderboard: { id: string; pseudo: string; score: number; streak: number }[];
+  lumaComment?: { moment: "after_question" | "final_ranking"; text: string } | null;
 }
 
 const PSEUDO_RE = /^[\p{L}\p{N} _.'-]{1,20}$/u;
 const DEFAULT_QUESTION_TIME = 20;
 const ANSWER_GRACE_MS = 1500; // latence réseau tolérée à la fermeture du timer
+
+function safeCommentary(quiz: any) {
+  const raw = quiz?.commentary && typeof quiz.commentary === "object" ? quiz.commentary : {};
+  const screens = raw.screens && typeof raw.screens === "object" ? raw.screens : {};
+  const moments = raw.moments && typeof raw.moments === "object" ? raw.moments : {};
+  return {
+    enabled: raw.enabled === true,
+    style: ["normal", "funny", "teasing"].includes(raw.style) ? raw.style as "normal" | "funny" | "teasing" : "normal",
+    screens: { players: screens.players === true, host: screens.host === true },
+    moments: { after_question: moments.after_question === true, final_ranking: moments.final_ranking === true },
+  };
+}
 
 function publicQuestion(q: QuizQuestion, index: number, total: number, timeLeft: number) {
   return {
@@ -103,6 +116,7 @@ export class QuizRoom {
       answers: {},
       grades: {},
       leaderboard: [],
+      lumaComment: null,
     };
   }
 
@@ -165,7 +179,7 @@ export class QuizRoom {
     };
   }
 
-  private snapshotFor(playerId?: string) {
+  private snapshotFor(role: "host" | "player", playerId?: string) {
     const q = this.currentQuestion();
     const snap: any = {
       t: "state",
@@ -211,7 +225,51 @@ export class QuizRoom {
     if (this.state.phase === "podium" || this.state.phase === "finished") {
       snap.podium = this.podium();
     }
+    const lumaComment = this.lumaCommentForRole(role);
+    if (lumaComment) snap.luma_comment = lumaComment;
     return snap;
+  }
+
+  private lumaCommentForRole(role: string) {
+    const config = safeCommentary(this.state.quiz);
+    const audience = role === "host" ? config.screens.host : role === "player" ? config.screens.players : false;
+    const moment = this.state.phase === "review" ? "after_question"
+      : this.state.phase === "podium" || this.state.phase === "finished" ? "final_ranking" : null;
+    if (!config.enabled || !audience || !moment || !config.moments[moment]
+      || this.state.lumaComment?.moment !== moment) return null;
+    return this.state.lumaComment.text;
+  }
+
+  private makeLumaComment(moment: "after_question" | "final_ranking") {
+    const config = safeCommentary(this.state.quiz);
+    if (!config.enabled || !config.moments[moment]) return null;
+    const ranked = Object.values(this.state.players)
+      .sort((a, b) => b.score - a.score || b.bestStreak - a.bestStreak);
+    if (!ranked.length) return null;
+    const leader = ranked[0];
+    const last = ranked[ranked.length - 1];
+    let text: string;
+    if (moment === "after_question") {
+      const correct = Object.values(this.state.players).filter((player) => player.lastCorrect === true).length;
+      if (config.style === "normal") {
+        text = `${correct} bonne${correct > 1 ? "s" : ""} réponse${correct > 1 ? "s" : ""}. ${leader.pseudo} mène avec ${leader.score} points.`;
+      } else if (config.style === "funny") {
+        text = `Les neurones ont chauffé : ${correct} bonne${correct > 1 ? "s" : ""} réponse${correct > 1 ? "s" : ""} ! Le classement peut encore bouger.`;
+      } else if (last.id !== leader.id) {
+        text = `${leader.pseudo} prend la tête. ${last.pseudo}, la prochaine question est ta chance de revanche 😄`;
+      } else {
+        text = `${leader.pseudo} garde la tête — la salle entière attend la remontée 😄`;
+      }
+    } else if (config.style === "normal") {
+      text = `Bravo ${leader.pseudo}, tu termines en tête avec ${leader.score} points. Merci à toutes et à tous !`;
+    } else if (config.style === "funny") {
+      text = `${leader.pseudo} repart avec la couronne et ${leader.score} points. Les autres ont déjà droit au match retour !`;
+    } else if (last.id !== leader.id) {
+      text = `${leader.pseudo} décroche la première place. ${last.pseudo}, Luma compte sur toi pour la revanche 😄`;
+    } else {
+      text = `${leader.pseudo}, première place et salle complète à toi tout seul : joli score 😄`;
+    }
+    return { moment, text: text.slice(0, 320) };
   }
 
   private podium() {
@@ -360,11 +418,14 @@ export class QuizRoom {
     }
     this.state.leaderboard = this.leaderboard();
     this.state.phase = "review";
+    this.state.lumaComment = this.makeLumaComment("after_question");
     await this.persist();
     // Chaque socket reçoit SON snapshot (les joueurs voient leur note).
     this.eachSocket((ws, meta) => {
       this.send(ws, { t: "review" });
-      this.send(ws, this.snapshotFor(meta?.role === "player" ? meta.id : undefined));
+      if (meta?.role === "host" || meta?.role === "player") {
+        this.send(ws, this.snapshotFor(meta.role, meta.role === "player" ? meta.id : undefined));
+      }
     });
   }
 
@@ -373,8 +434,17 @@ export class QuizRoom {
     this.state.questionIndex += 1;
     if (this.state.questionIndex >= qs.length) {
       this.state.phase = "podium";
+      this.state.lumaComment = this.makeLumaComment("final_ranking");
       await this.persist();
-      this.broadcast({ t: "podium", podium: this.podium(), leaderboard: this.leaderboard() });
+      this.eachSocket((ws, meta) => {
+        if (!meta || (meta.role !== "host" && meta.role !== "player")) return;
+        this.send(ws, {
+          t: "podium",
+          podium: this.podium(),
+          leaderboard: this.leaderboard(),
+          luma_comment: this.lumaCommentForRole(meta.role),
+        });
+      });
       this.broadcast({ t: "finished" }, "player");
       // La salle reste ouverte au podium ; le DO s'éteint quand plus personne
       // n'est connecté (hibernation) et l'état persisté expire avec le quiz.
@@ -384,6 +454,7 @@ export class QuizRoom {
     this.state.answers[q.id] = {};
     this.state.answerTimes = {};
     this.state.phase = "question";
+    this.state.lumaComment = null;
     this.state.questionStartedAt = Date.now();
     await this.persist();
     const timeMs = (q.time || DEFAULT_QUESTION_TIME) * 1000 + ANSWER_GRACE_MS;
@@ -479,7 +550,7 @@ export class QuizRoom {
 
   async httpState(token: string, role: string): Promise<any> {
     const meta = this.identity(token, role);
-    return meta ? { snapshot: this.snapshotFor(meta.role === "player" ? meta.id : undefined) }
+    return meta ? { snapshot: this.snapshotFor(meta.role === "player" ? "player" : "host", meta.role === "player" ? meta.id : undefined) }
       : { error: "unauthorized" };
   }
 
@@ -507,7 +578,7 @@ export class QuizRoom {
       try { server.serializeAttachment(JSON.stringify(meta)); } catch { /* noop */ }
       this.sockets.set(server, meta);
       // Snapshot immédiat à la connexion.
-      this.send(server, role === "host" ? this.snapshotFor() : this.snapshotFor(id));
+      this.send(server, role === "player" ? this.snapshotFor("player", id) : this.snapshotFor("host"));
 
       const headers = new Headers();
       if (request.headers.get("Sec-WebSocket-Protocol") === "lumaris") headers.set("Sec-WebSocket-Protocol", "lumaris");

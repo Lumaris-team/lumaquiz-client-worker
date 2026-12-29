@@ -45,6 +45,9 @@
   .grade .score { font-size:2.4rem; font-weight:900; }
   .grade .lbl { color:var(--muted); font-size:.85rem; text-transform:uppercase; letter-spacing:.08em; }
   .feedback { color:var(--muted); font-size:.9rem; margin-top:8px; text-align:center; }
+  .luma-comment { margin:14px 0 4px; padding:12px 14px; border:1px solid rgba(140,236,255,.2); border-radius:14px; background:rgba(140,236,255,.07); text-align:left; }
+  .luma-comment-label { display:block; margin-bottom:5px; color:var(--accent); font-size:.7rem; font-weight:800; letter-spacing:.08em; text-transform:uppercase; }
+  .luma-comment-text { color:var(--text); font-size:.9rem; line-height:1.45; }
   table.board { width:100%; border-collapse:collapse; margin-top:12px; font-size:.9rem; }
   table.board td, table.board th { padding:8px 10px; text-align:left; }
   table.board th { color:var(--muted); font-size:.72rem; text-transform:uppercase; letter-spacing:.06em; }
@@ -97,6 +100,7 @@
     <div class="lbl" id="rLabel">En attente</div>
   </div>
   <div class="feedback" id="rFeedback"></div>
+  <div class="luma-comment hidden" id="reviewLuma" aria-live="polite"><span class="luma-comment-label">✦ Luma</span><p class="luma-comment-text"></p></div>
   <table class="board" id="rBoard"></table>
 </div>
 
@@ -104,6 +108,7 @@
 <div class="card hidden" id="podiumScreen">
   <h1 style="text-align:center">Podium</h1>
   <div class="podium" id="podium"></div>
+  <div class="luma-comment hidden" id="podiumLuma" aria-live="polite"><span class="luma-comment-label">✦ Luma</span><p class="luma-comment-text"></p></div>
   <table class="board" id="finalBoard"></table>
 </div>
 
