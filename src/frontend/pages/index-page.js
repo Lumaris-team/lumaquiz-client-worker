@@ -66,6 +66,7 @@
     else if (m.t === "question_start") renderQuestion(m.question);
     else if (m.t === "review") { /* snapshot suit */ }
     else if (m.t === "podium") renderPodium(m);
+    else if (m.t === "knowledge_report") renderKnowledgeReport(m.knowledge_report);
     else if (m.t === "finished") { /* podium déjà affiché */ }
     else if (m.t === "error") { $("joinErr").textContent = m.error; }
   }
@@ -86,7 +87,7 @@
       if (answered) $("qCount").textContent = "Réponse envoyée ✓";
     }
     else if (s.phase === "review") renderReview(s);
-    else if (s.phase === "podium" || s.phase === "finished") renderPodium({ podium: s.podium, leaderboard: s.leaderboard, luma_comment: s.luma_comment });
+    else if (s.phase === "podium" || s.phase === "finished") renderPodium({ podium: s.podium, leaderboard: s.leaderboard, luma_comment: s.luma_comment, knowledge_report: s.knowledge_report });
   }
 
   function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c])); }
@@ -95,6 +96,19 @@
     const value = typeof message === "string" ? message.trim() : "";
     box.classList.toggle("hidden", !value);
     box.querySelector(".luma-comment-text").textContent = value;
+  }
+  function renderKnowledgeReport(report) {
+    const box = $("knowledgeReport");
+    const state = box.querySelector(".report-status");
+    const status = report?.status;
+    box.classList.toggle("hidden", !report || !["queued", "running", "ready", "failed"].includes(status));
+    if (status === "ready" && typeof report.report === "string" && report.report.trim()) {
+      state.textContent = report.report.trim();
+    } else if (status === "failed") {
+      state.textContent = "Le bilan n’a pas pu être préparé. Tu peux reprendre les questions à revoir depuis les corrections de la partie.";
+    } else {
+      state.textContent = "Luma prépare ton bilan à partir de tes réponses…";
+    }
   }
 
   // ---------- Question ----------
@@ -205,6 +219,7 @@
   function renderPodium(m) {
     show("podiumScreen");
     renderLumaComment("podiumLuma", m.luma_comment);
+    renderKnowledgeReport(m.knowledge_report);
     if (!nativeFeedback.quizCompleted) {
       nativeFeedback.quizCompleted = true;
       window.webkit?.messageHandlers?.lumarisHaptics?.postMessage("quizCompleted");

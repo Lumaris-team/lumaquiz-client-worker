@@ -1,12 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { QuizRoom } from '../src/quiz-room.ts';
+import './resolve.mjs';
+const { QuizRoom } = await import('../src/quiz-room.ts');
 
-const socket = (role, id) => ({deserializeAttachment: () => JSON.stringify({role,id})});
+const socket = (role, id) => ({
+  received: [],
+  deserializeAttachment: () => JSON.stringify({role,id}),
+  send(message) { this.received.push(JSON.parse(message)); },
+});
 const send = (room, ws, t, extra = {}) => room.webSocketMessage(ws, JSON.stringify({t,...extra}));
 
-async function fixture(questions) {
+async function fixture(questions, knowledgeReportEnabled = false, startImmediately = true) {
   let saved, ready, deadline, grades = 0;
+  const reportCalls = [], webSockets = [];
   const ctx = {
     blockConcurrencyWhile(fn) { ready = fn(); },
     storage: {
@@ -15,16 +21,22 @@ async function fixture(questions) {
       put: async (_, data) => { saved = structuredClone(data); },
       setAlarm: async time => { deadline = time; }
     },
-    getWebSockets: () => [],
+    getWebSockets: () => webSockets,
     waitUntil() {}
   };
   const env = { MAIN_CLIENT: { fetch: async (url, opts) => {
-    if (JSON.parse(opts.body).fetch_key !== 'example') return Response.json({}, {status:404});
+    const body = JSON.parse(opts.body);
+    if (url.endsWith('info')) return Response.json({expires_at: Date.now() + 21600000});
+    if (body.fetch_key !== 'example') return Response.json({}, {status:404});
     if (url.endsWith('grade')) {
       grades++;
       return Response.json({correct:true, score:90, feedback:'Bien'});
     }
-    return Response.json({quiz:{questions,fetch_key:'example',title:'SVT'}});
+    if (url.endsWith('report')) {
+      reportCalls.push(body);
+      return Response.json({report:`Bilan de ${body.pseudo}`});
+    }
+    return Response.json({quiz:{questions,fetch_key:'example',title:'SVT',knowledge_report:{enabled:knowledgeReportEnabled}}});
   }}};
   const restore = async () => { const room = new QuizRoom(ctx,env); await ready; return room; };
   const room = await restore();
@@ -33,10 +45,12 @@ async function fixture(questions) {
   assert.ok(host_token);
   const a = await room.joinPlayer('Alice'), b = await room.joinPlayer('Basile');
   const host = socket('host',saved.hostId);
-  await send(room,host,'start');
+  const first = socket('player',a.player_id), second = socket('player',b.player_id);
+  webSockets.push(host,first,second);
+  if (startImmediately) await send(room,host,'start');
   return {
-    room,host,restore,grades:()=>grades,deadline:()=>deadline,
-    first:socket('player',a.player_id),second:socket('player',b.player_id),
+    room,host,restore,grades:()=>grades,reports:()=>reportCalls,deadline:()=>deadline,
+    first,second,firstToken:a.player_token,secondToken:b.player_token,hostToken:host_token,
     state: async r => (await r.httpState(host_token,'host')).snapshot
   };
 }
@@ -82,6 +96,43 @@ test('written answers are graded once per player using the restored quiz key', a
   await send(restored,f.second,'answer',{answer:'Une autre'});
   assert.equal(f.grades(), 2);
   assert.deepEqual((await f.state(restored)).players.map(p=>p.score), [900,900]);
+});
+
+test('final knowledge report is generated once for each selected player and delivered only to that player', async t => {
+  let now = 100000;
+  t.mock.method(Date, 'now', () => now);
+  const f = await fixture([{id:0,type:'truefalse',time:10,prompt:'La chlorophylle absorbe la lumière ?',correct:true}], true, false);
+  const hostLobby = await f.state(f.room);
+  assert.equal(hostLobby.knowledge_report_enabled, true);
+  await send(f.room, f.host, 'report_targets', {all:false, player_ids:[JSON.parse(f.second.deserializeAttachment()).id]});
+  assert.equal((await f.state(f.room)).report_targets_all, false);
+  await send(f.room, f.host, 'start');
+
+  await send(f.room, f.first, 'answer', {answer:true,index:0});
+  await send(f.room, f.second, 'answer', {answer:false,index:0});
+  await send(f.room, f.host, 'next');
+  const finalHostState = await f.room.httpState(f.hostToken, 'host');
+  assert.ok(finalHostState.snapshot, JSON.stringify(finalHostState));
+  assert.equal(finalHostState.snapshot.phase, 'podium');
+  assert.equal(f.reports().length, 0);
+
+  const firstPodium = f.first.received.find(message => message.t === 'podium');
+  const secondPodium = f.second.received.find(message => message.t === 'podium');
+  const hostPodium = f.host.received.find(message => message.t === 'podium');
+  assert.equal(firstPodium.knowledge_report, undefined);
+  assert.equal(hostPodium.knowledge_report, undefined);
+  assert.equal(secondPodium.knowledge_report.status, 'queued');
+
+  await f.room.alarm();
+  assert.equal(f.reports().length, 1);
+  assert.equal(f.reports()[0].pseudo, 'Basile');
+  assert.deepEqual(f.reports()[0].responses.map(response => response.answer), [false]);
+  assert.ok(!JSON.stringify(f.first.received).includes('Bilan de Basile'));
+  assert.ok(!JSON.stringify(f.host.received).includes('Bilan de Basile'));
+  assert.ok(JSON.stringify(f.second.received).includes('Bilan de Basile'));
+  const playerState = await f.room.httpState(f.secondToken, 'player');
+  assert.equal(playerState.snapshot.knowledge_report.status, 'ready');
+  assert.equal(playerState.snapshot.knowledge_report.report, 'Bilan de Basile');
 });
 
 test('guest joins only on the creator account, can answer but cannot host, kick or advance', async t => {

@@ -77,10 +77,28 @@
     joinSelf.classList.remove("hidden");
     const players = m.players || [];
     $("playerCount").textContent = players.length;
+    const reportEnabled = m.knowledge_report_enabled === true;
+    $("reportTargetPanel").classList.toggle("hidden", !reportEnabled);
+    $("reportAll").checked = m.report_targets_all !== false;
     $("playerList").innerHTML = players.map((p) =>
-      `<div class="prow"><span>${esc(p.pseudo)}</span><button class="ghost" data-kick="${p.id}">✕</button></div>`).join("") ||
+      `<div class="prow">${reportEnabled
+        ? `<label class="report-target-item"><input type="checkbox" data-report-target="${esc(p.id)}" ${p.report_selected !== false ? "checked" : ""}><span>${esc(p.pseudo)}</span></label>`
+        : `<span>${esc(p.pseudo)}</span>`}<button class="ghost" data-kick="${esc(p.id)}" aria-label="Retirer ${esc(p.pseudo)}">✕</button></div>`).join("") ||
       `<div class="prow"><span style="color:var(--muted)">En attente de joueurs…</span></div>`;
     document.querySelectorAll("[data-kick]").forEach((b) => b.onclick = () => send({ t: "kick", player_id: b.dataset.kick }));
+    $("reportAll").onchange = () => {
+      const all = $("reportAll").checked;
+      if (!all) document.querySelectorAll("[data-report-target]").forEach((input) => { input.checked = false; });
+      send(all
+        ? { t: "report_targets", all: true }
+        : { t: "report_targets", all: false, player_ids: [] });
+    };
+    document.querySelectorAll("[data-report-target]").forEach((input) => input.onchange = () => {
+      const selected = [...document.querySelectorAll("[data-report-target]:checked")].map((item) => item.dataset.reportTarget);
+      const all = players.length > 0 && selected.length === players.length;
+      $("reportAll").checked = all;
+      send({ t: "report_targets", all, player_ids: selected });
+    });
     $("startBtn").disabled = !players.length;
   }
 
@@ -88,7 +106,7 @@
   $("nextBtn").onclick = () => send({ t: "next" });
 
   function renderSnapshot(s) {
-    if (s.phase === "lobby") renderLobby({ code: s.code, players: s.players });
+    if (s.phase === "lobby") renderLobby(s);
     else if (s.phase === "question" && s.question) renderQuestion(s.question, s.players?.length || 0, s.answered_count);
     else if (s.phase === "review") renderReview(s);
     else if (s.phase === "podium" || s.phase === "finished") renderPodium({ podium: s.podium, leaderboard: s.leaderboard, luma_comment: s.luma_comment });

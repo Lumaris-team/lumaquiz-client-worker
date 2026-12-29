@@ -27,6 +27,11 @@
   .plist { background:rgba(255,255,255,.04); border-radius:16px; padding:14px; max-height:300px; overflow:auto; }
   .prow { display:flex; justify-content:space-between; align-items:center; padding:8px 10px; border-radius:10px; background:rgba(255,255,255,.03); margin-bottom:6px; font-weight:600; }
   .prow button { padding:4px 10px; font-size:.75rem; border-radius:8px; }
+  .report-target-panel { margin:14px 0 2px; padding:12px 14px; border-radius:14px; border:1px solid rgba(140,236,255,.16); background:rgba(140,236,255,.045); }
+  .report-target-panel label { display:flex; align-items:center; gap:9px; font-size:.86rem; font-weight:650; }
+  .report-target-panel input, .report-target-item input { accent-color:var(--accent); }
+  .report-target-panel p { margin-top:5px; color:var(--muted); font-size:.78rem; }
+  .report-target-item { display:flex; align-items:center; gap:8px; min-width:0; }
   /* Question display */
   .q-head { display:flex; justify-content:space-between; color:var(--muted); font-size:.9rem; margin-bottom:8px; }
   .timerbar { height:10px; border-radius:99px; background:rgba(255,255,255,.08); overflow:hidden; margin-bottom:18px; }
@@ -75,6 +80,10 @@
   <p class="sub">Les joueurs rejoignent avec ce code :</p>
   <div class="code-big" id="lobbyCode">······</div>
   <a class="join-self hidden" id="hostJoinLink" href="#" target="_blank" rel="noopener">Participer comme joueur dans un autre onglet ↗</a>
+  <div class="report-target-panel hidden" id="reportTargetPanel">
+    <label><input id="reportAll" type="checkbox" checked> Bilan individuel pour tous les joueurs</label>
+    <p>Décoche un joueur dans la liste pour l’exclure. Luma prépare un bilan privé à la fin de la partie.</p>
+  </div>
   <div class="grid2">
     <div>
       <p class="sub" style="margin-bottom:8px"><b id="playerCount">0</b> joueur(s)</p>

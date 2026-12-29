@@ -48,11 +48,14 @@ interface RoomState {
   grades: Record<string, any>;  // questionId -> playerId -> {score, correct, feedback}
   leaderboard: { id: string; pseudo: string; score: number; streak: number }[];
   lumaComment?: { moment: "after_question" | "final_ranking"; text: string } | null;
+  reportTargetIds?: string[] | null;
+  knowledgeReports?: Record<string, { status: "queued" | "running" | "ready" | "failed"; report?: string; startedAt?: number }>;
 }
 
 const PSEUDO_RE = /^[\p{L}\p{N} _.'-]{1,20}$/u;
 const DEFAULT_QUESTION_TIME = 20;
 const ANSWER_GRACE_MS = 1500; // latence réseau tolérée à la fermeture du timer
+const KNOWLEDGE_REPORT_TIMEOUT_MS = 5 * 60 * 1000;
 
 function safeCommentary(quiz: any) {
   const raw = quiz?.commentary && typeof quiz.commentary === "object" ? quiz.commentary : {};
@@ -64,6 +67,10 @@ function safeCommentary(quiz: any) {
     screens: { players: screens.players === true, host: screens.host === true },
     moments: { after_question: moments.after_question === true, final_ranking: moments.final_ranking === true },
   };
+}
+
+function knowledgeReportEnabled(quiz: any) {
+  return quiz?.knowledge_report?.enabled === true;
 }
 
 function publicQuestion(q: QuizQuestion, index: number, total: number, timeLeft: number) {
@@ -130,9 +137,16 @@ export class QuizRoom {
 
   private async persist() {
     const q = this.currentQuestion();
+    const report = Object.values(this.state.knowledgeReports || {});
+    const runningReport = report.find((item) => item.status === "running");
+    const hasQueuedReports = report.some((item) => item.status === "queued");
     const deadline = this.state.phase === "question" && q
       ? this.state.questionStartedAt + (q.time || DEFAULT_QUESTION_TIME) * 1000 + ANSWER_GRACE_MS
-      : this.state.expiresAt;
+      : this.state.phase === "podium" && (runningReport || hasQueuedReports)
+        ? runningReport?.startedAt
+          ? Math.min(this.state.expiresAt, runningReport.startedAt + KNOWLEDGE_REPORT_TIMEOUT_MS)
+          : Math.min(this.state.expiresAt, Date.now() + 1000)
+        : this.state.expiresAt;
     await Promise.all([
       this.ctx.storage.put("state", this.state),
       this.ctx.storage.setAlarm(Math.min(this.state.expiresAt, deadline)),
@@ -167,16 +181,28 @@ export class QuizRoom {
     });
   }
 
-  private lobbyPayload() {
+  private lobbyPayload(role: string = "player") {
+    const reportsEnabled = knowledgeReportEnabled(this.state.quiz);
     return {
       t: "lobby",
       code: this.state.code,
       phase: this.state.phase,
       players: Object.values(this.state.players).map((p) => ({
         id: p.id, pseudo: p.pseudo, score: p.score, streak: p.streak,
+        ...(role === "host" && reportsEnabled ? { report_selected: !Array.isArray(this.state.reportTargetIds) || this.state.reportTargetIds.includes(p.id) } : {}),
       })),
       can_start: Object.keys(this.state.players).length > 0,
+      ...(role === "host" ? {
+        knowledge_report_enabled: reportsEnabled,
+        report_targets_all: !Array.isArray(this.state.reportTargetIds),
+      } : {}),
     };
+  }
+
+  private broadcastLobby() {
+    this.eachSocket((ws, meta) => {
+      if (meta?.role === "host" || meta?.role === "player") this.send(ws, this.lobbyPayload(meta.role));
+    });
   }
 
   private snapshotFor(role: "host" | "player", playerId?: string) {
@@ -224,6 +250,15 @@ export class QuizRoom {
     }
     if (this.state.phase === "podium" || this.state.phase === "finished") {
       snap.podium = this.podium();
+    }
+    if (role === "host" && this.state.phase === "lobby") {
+      const lobby = this.lobbyPayload("host");
+      snap.players = lobby.players;
+      snap.knowledge_report_enabled = lobby.knowledge_report_enabled;
+      snap.report_targets_all = lobby.report_targets_all;
+    }
+    if (role === "player" && playerId && this.state.knowledgeReports?.[playerId]) {
+      snap.knowledge_report = this.state.knowledgeReports[playerId];
     }
     const lumaComment = this.lumaCommentForRole(role);
     if (lumaComment) snap.luma_comment = lumaComment;
@@ -343,6 +378,73 @@ export class QuizRoom {
     await this.persist();
   }
 
+  private reportResponsesForPlayer(playerId: string) {
+    const questions: QuizQuestion[] = Array.isArray(this.state.quiz?.questions) ? this.state.quiz.questions : [];
+    return questions.map((question, index) => {
+      const questionId = String(question.id);
+      const answer = this.state.answers[questionId]?.[playerId];
+      const grade = this.state.grades[questionId]?.[playerId];
+      const correct = answer === undefined ? false
+        : question.type === "written" ? (typeof grade?.correct === "boolean" ? grade.correct : null)
+        : this.scoreAnswer(question, answer, 0).correct;
+      return {
+        question_id: question.id ?? index,
+        answer: answer === undefined ? null : answer,
+        correct,
+        feedback: String(grade?.feedback || "").slice(0, 400),
+      };
+    });
+  }
+
+  private pushKnowledgeReport(playerId: string) {
+    const report = this.state.knowledgeReports?.[playerId];
+    if (!report) return;
+    this.eachSocket((ws, meta) => {
+      if (meta?.role === "player" && meta.id === playerId) {
+        this.send(ws, { t: "knowledge_report", knowledge_report: report });
+      }
+    });
+  }
+
+  private async processKnowledgeReport(playerId: string) {
+    const entry = this.state.knowledgeReports?.[playerId];
+    const player = this.state.players[playerId];
+    if (!entry || entry.status !== "queued") return;
+    if (!player || !this.state.quiz?.fetch_key) {
+      entry.status = "failed";
+      await this.persist();
+      this.pushKnowledgeReport(playerId);
+      return;
+    }
+    entry.status = "running";
+    entry.startedAt = Date.now();
+    await this.persist();
+    try {
+      const response = await this.env.MAIN_CLIENT.fetch("https://main-client-worker/api/quiz/report", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: this.state.code,
+          fetch_key: this.state.quiz.fetch_key,
+          pseudo: player.pseudo,
+          responses: this.reportResponsesForPlayer(playerId),
+        }),
+      });
+      const data: any = await response.json().catch(() => ({}));
+      if (!response.ok || typeof data?.report !== "string" || !data.report.trim()) {
+        throw new Error(data?.error || "knowledge_report_unavailable");
+      }
+      entry.status = "ready";
+      entry.report = data.report.trim().slice(0, 1800);
+    } catch (error) {
+      entry.status = "failed";
+      logWarn("quiz.knowledge_report.failed", { player: playerId, error: errMsg(error) });
+    }
+    delete entry.startedAt;
+    await this.persist();
+    this.pushKnowledgeReport(playerId);
+  }
+
   // ---------- Notation ----------
 
   private scoreAnswer(q: QuizQuestion, answer: any, elapsedMs: number): { score: number; correct: boolean } {
@@ -435,6 +537,12 @@ export class QuizRoom {
     if (this.state.questionIndex >= qs.length) {
       this.state.phase = "podium";
       this.state.lumaComment = this.makeLumaComment("final_ranking");
+      const reportsEnabled = knowledgeReportEnabled(this.state.quiz);
+      const reportTargets = reportsEnabled
+        ? Object.keys(this.state.players).filter((playerId) =>
+            !Array.isArray(this.state.reportTargetIds) || this.state.reportTargetIds.includes(playerId))
+        : [];
+      this.state.knowledgeReports = Object.fromEntries(reportTargets.map((playerId) => [playerId, { status: "queued" as const }]));
       await this.persist();
       this.eachSocket((ws, meta) => {
         if (!meta || (meta.role !== "host" && meta.role !== "player")) return;
@@ -443,6 +551,7 @@ export class QuizRoom {
           podium: this.podium(),
           leaderboard: this.leaderboard(),
           luma_comment: this.lumaCommentForRole(meta.role),
+          knowledge_report: meta.role === "player" ? this.state.knowledgeReports?.[meta.id] : undefined,
         });
       });
       this.broadcast({ t: "finished" }, "player");
@@ -469,6 +578,29 @@ export class QuizRoom {
   // cannot close the next question before its own deadline.
   async alarm() {
     if (Date.now() >= this.state.expiresAt) return this.expireIfDue();
+    if (this.state.phase === "podium") {
+      const running = Object.entries(this.state.knowledgeReports || {})
+        .find(([, report]) => report.status === "running");
+      if (running) {
+        const [playerId, report] = running;
+        if (Date.now() >= (report.startedAt || 0) + KNOWLEDGE_REPORT_TIMEOUT_MS) {
+          report.status = "failed";
+          delete report.startedAt;
+          await this.persist();
+          this.pushKnowledgeReport(playerId);
+        } else {
+          await this.ctx.storage.setAlarm(Math.min(this.state.expiresAt, (report.startedAt || Date.now()) + KNOWLEDGE_REPORT_TIMEOUT_MS));
+        }
+        return;
+      }
+      const queued = Object.entries(this.state.knowledgeReports || {})
+        .find(([, report]) => report.status === "queued");
+      if (queued) {
+        await this.processKnowledgeReport(queued[0]);
+        return;
+      }
+      return this.ctx.storage.setAlarm(this.state.expiresAt);
+    }
     const q = this.currentQuestion();
     if (this.state.phase !== "question" || !q) return this.ctx.storage.setAlarm(this.state.expiresAt);
     const deadline = this.state.questionStartedAt + (q.time || DEFAULT_QUESTION_TIME) * 1000 + ANSWER_GRACE_MS;
@@ -516,7 +648,7 @@ export class QuizRoom {
       answered: 0, lastCorrect: null, joinedAt: Date.now(),
     };
     await this.persist();
-    this.broadcast(this.lobbyPayload());
+    this.broadcastLobby();
     return { player_id: id, player_token: token };
   }
 
@@ -619,6 +751,19 @@ export class QuizRoom {
         } catch (e: any) {
           this.send(ws, { t: "error", error: e?.message || "Quiz indisponible." });
         }
+      } else if (msg.t === "report_targets" && this.state.phase === "lobby" && knowledgeReportEnabled(this.state.quiz)) {
+        if (msg.all === true) {
+          this.state.reportTargetIds = null;
+        } else {
+          const ids: unknown[] = Array.isArray(msg.player_ids) ? msg.player_ids : [];
+          const selected = new Set<string>();
+          for (const id of ids) {
+            if (typeof id === "string" && Object.prototype.hasOwnProperty.call(this.state.players, id)) selected.add(id);
+          }
+          this.state.reportTargetIds = [...selected].slice(0, 50);
+        }
+        await this.persist();
+        this.broadcastLobby();
       } else if (msg.t === "next" && this.state.phase === "review") {
         await this.nextQuestion();
       } else if (msg.t === "kick" && this.state.phase === "lobby" && typeof msg.player_id === "string") {
@@ -626,7 +771,7 @@ export class QuizRoom {
         if (p) {
           delete this.state.players[msg.player_id];
           await this.persist();
-          this.broadcast(this.lobbyPayload());
+          this.broadcastLobby();
           // Déconnecte le joueur s'il est connecté.
           this.eachSocket((s, m) => {
             if (m?.id === msg.player_id) { try { s.close(4000, "kick"); } catch {} }
