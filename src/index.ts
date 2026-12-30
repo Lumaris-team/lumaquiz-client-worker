@@ -125,7 +125,7 @@ const worker = {
         return res;
       } catch (e: any) {
         logError("api.request.error", { path: url.pathname, error: errMsg(e), ms: Date.now() - t0 });
-        return json({ error: e?.message || "internal_error" }, 500);
+        return json({ error: "internal_error" }, 500);
       }
     }
 
