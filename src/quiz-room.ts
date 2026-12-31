@@ -621,13 +621,26 @@ export class QuizRoom {
     // A guest may arrive before the host opens the lobby. Only create a
     // seat for a code issued by this account, without asking for a user JWT.
     if (!this.state.quiz && !this.state.verified) {
-      const result = await this.env.MAIN_CLIENT.fetch("https://main-client-worker/api/quiz/info", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: this.state.code }),
-      });
+      let result: Response;
+      try {
+        result = await this.env.MAIN_CLIENT.fetch("https://main-client-worker/api/quiz/info", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code: this.state.code }),
+        });
+      } catch (error) {
+        logWarn("quiz.account_info.failed", { reason: "binding_error", error: errMsg(error).slice(0, 300) });
+        return { error: "unavailable" };
+      }
       if (result.status === 404) return { error: "quiz_not_found" };
-      if (!result.ok) return { error: "unavailable" };
-      const info: any = await result.json();
+      if (!result.ok) {
+        logWarn("quiz.account_info.failed", { reason: "http_error", status: result.status });
+        return { error: "unavailable" };
+      }
+      const info: any = await result.json().catch(() => null);
+      if (!info || typeof info !== "object") {
+        logWarn("quiz.account_info.failed", { reason: "invalid_response", status: result.status });
+        return { error: "unavailable" };
+      }
       if (!Number.isFinite(info.expires_at) || info.expires_at <= Date.now()) return { error: "quiz_not_found" };
       this.state.expiresAt = info.expires_at;
       this.state.verified = true;

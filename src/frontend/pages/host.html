@@ -29,7 +29,12 @@
   .prow button { padding:4px 10px; font-size:.75rem; border-radius:8px; }
   .report-target-panel { margin:14px 0 2px; padding:12px 14px; border-radius:14px; border:1px solid rgba(140,236,255,.16); background:rgba(140,236,255,.045); }
   .report-target-panel label { display:flex; align-items:center; gap:9px; font-size:.86rem; font-weight:650; }
-  .report-target-panel input, .report-target-item input { accent-color:var(--accent); }
+  input[type="checkbox"] { -webkit-appearance:none; appearance:none; position:relative; flex:none; width:20px; height:20px; padding:0; border:1.5px solid rgba(178,190,224,.5); border-radius:6px; cursor:pointer; transition:background .16s ease,border-color .16s ease; }
+  input[type="checkbox"]::after { content:""; position:absolute; left:5.5px; top:1.5px; width:5px; height:10px; border:solid #06121f; border-width:0 2.5px 2.5px 0; transform:rotate(45deg) scale(0); transition:transform .16s ease; }
+  input[type="checkbox"]:hover { border-color:var(--accent); }
+  input[type="checkbox"]:checked { background:var(--accent); border-color:var(--accent); }
+  input[type="checkbox"]:checked::after { transform:rotate(45deg) scale(1); }
+  input[type="checkbox"]:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
   .report-target-panel p { margin-top:5px; color:var(--muted); font-size:.78rem; }
   .report-target-item { display:flex; align-items:center; gap:8px; min-width:0; }
   /* Question display */
