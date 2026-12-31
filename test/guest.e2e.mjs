@@ -58,7 +58,8 @@ function assets(repo) {
 
 async function startWorkers() {
   const common = { modules: true, compatibilityDate: '2026-07-19', compatibilityFlags: ['nodejs_compat'] };
-  const bindings = { LUMAQUIZ_DIRECTORY_KEY: 'fixture', LUMAQUIZ_SITE: 'https://site.test' };
+  // Aucune clé partagée : le site rappelle le compte pour vérifier le code.
+  const bindings = { LUMAQUIZ_SITE: 'https://site.test' };
   return new Miniflare(convertV4MiniflareOptions({
     host: '127.0.0.1', port: 0, workers: [
       {
@@ -72,7 +73,7 @@ async function startWorkers() {
         outboundService: 'site', durableObjects: { QUIZ_STORE: { className: 'QuizStore', useSQLite: true } }
       },
       {
-        ...common, name: 'site', bindings,
+        ...common, name: 'site', outboundService: 'account',
         script: await bundle('export { default, QuizDirectory } from "./main-website/src/index.ts"'),
         serviceBindings: { ASSETS: assets('main-website') },
         durableObjects: { QUIZ_DIRECTORY: { className: 'QuizDirectory', useSQLite: true } }
